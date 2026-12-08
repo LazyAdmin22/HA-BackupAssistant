@@ -1,6 +1,6 @@
 # Backup Assistant for Home Assistant
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories)
+[![Home Assistant Marketplace](https://img.shields.io/badge/Home%20Assistant-Marketplace-18BCF2.svg?logo=homeassistant&logoColor=white)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=LazyAdmin22&repository=HA-BackupAssistant&category=integration)
 [![Release](https://img.shields.io/github/v/release/LazyAdmin22/HA-BackupAssistant)](https://github.com/LazyAdmin22/HA-BackupAssistant/releases)
 [![CI](https://github.com/LazyAdmin22/HA-BackupAssistant/actions/workflows/ci.yml/badge.svg)](https://github.com/LazyAdmin22/HA-BackupAssistant/actions/workflows/ci.yml)
 
@@ -20,7 +20,7 @@ Monitoring, alerts, reports and a cross-location dashboard for Home Assistant's 
 - An **automation event** (`backup_assistant_backup_finished`) and a sample **Lovelace dashboard**.
 
 ## Requirements
-- Home Assistant **2026.10 or newer**. It's developed against 2026.12 on HA OS.
+- Home Assistant **2026.10 or newer**, and **2026.11 or newer** to install through the Marketplace. It's developed against 2026.12 on HA OS.
 - To email backups and get HTML emails, the built-in **SMTP** integration with a notify entity.
 - To use the Azure location, an Azure subscription and permission to create an app registration and role assignments.
 
@@ -48,10 +48,25 @@ What you get:
 - **Actions:** `backup_assistant.send_report` (optional `days`) and `backup_assistant.email_config_backup`.
 - **Event:** `backup_assistant_backup_finished` (state, reason, backup_id, succeeded_agents, failed_agents), for your own automations.
 
-## Install (HACS)
-1. HACS → ⋮ → *Custom repositories* → add this repo as an **Integration**.
-2. Install **Backup Assistant**, then restart Home Assistant.
-3. Settings → Devices & services → *Add integration* → **Backup Assistant**.
+## Install (Home Assistant Marketplace)
+Starting with Home Assistant 2026.11, HACS is built in as the **Marketplace**. You need an admin account and a GitHub account connected to the Marketplace (it asks you to sign in the first time).
+
+**One click:**
+
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=LazyAdmin22&repository=HA-BackupAssistant&category=integration)
+
+**Or step by step:**
+1. Open Settings → **Marketplace**. The first time, accept the community-content warning.
+2. Select **Add from link** (top right), enter `LazyAdmin22/HA-BackupAssistant` under **GitHub link**, then select **Add**. If you're asked for a **Type**, choose **Integration**.
+3. Open **Backup Assistant** and select **Install**. Check the version, then select **Install** again.
+4. Restart Home Assistant when Settings → System → **Repairs** asks you to.
+5. If the setup screen didn't open on its own, go to Settings → Devices & services → **Add integration** → **Backup Assistant**.
+
+**Updates** appear under Settings → **Updates**. The Marketplace checks custom repositories for new releases every 48 hours.
+
+> **Icon:** the Backup Assistant icon appears in Settings → Devices & services after you install and restart. On the Marketplace page it only appears once Backup Assistant is accepted into the Marketplace catalog. Once it is, you can also find it by searching the Marketplace instead of using **Add from link**.
+
+**Without the Marketplace** (for example Home Assistant 2026.10): copy `custom_components/backup_assistant` from the [latest release](https://github.com/LazyAdmin22/HA-BackupAssistant/releases/latest) into `/config/custom_components/`, then restart Home Assistant.
 
 ## Azure Blob Storage setup
 
