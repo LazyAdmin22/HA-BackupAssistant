@@ -1,6 +1,28 @@
 # Backup Assistant for Home Assistant
 
-Monitoring, alerts and reports for Home Assistant's built-in backup system. It also adds an Azure Blob Storage backup location that signs in with an Entra ID app (service principal), with no storage account keys.
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories)
+[![Release](https://img.shields.io/github/v/release/LazyAdmin22/HA-BackupAssistant)](https://github.com/LazyAdmin22/HA-BackupAssistant/releases)
+[![CI](https://github.com/LazyAdmin22/HA-BackupAssistant/actions/workflows/ci.yml/badge.svg)](https://github.com/LazyAdmin22/HA-BackupAssistant/actions/workflows/ci.yml)
+
+Monitoring, alerts, reports and a cross-location dashboard for Home Assistant's built-in backup system. It also adds an **Azure Blob Storage** backup location that signs in with an Entra ID app (service principal), with no storage account keys.
+
+## Features
+- **Azure Blob Storage backup location.** It signs in with an Entra ID certificate or client secret and has the RBAC role *Storage Blob Data Contributor* on just the backup container. It works like any other backup location in Settings → System → Backups, so Home Assistant's own retention applies to it.
+- **Monitoring of every backup location**, including built-in ones such as local, network storage (SMB/NFS), OneDrive for Business and Azure Storage:
+  - status sensors
+  - backup count and total size
+  - newest and oldest restore point
+  - last successful upload
+- **Alerts** for failed backups, failed uploads to individual locations, and locations that go stale or unreachable. Success alerts are optional. Problems also appear under Settings → Repairs.
+- **Scheduled HTML reports**, daily or weekly, sent through the built-in SMTP integration or any notify entity.
+- **Configuration-only email backup**: an encrypted backup without the database, add-ons or media, sent as an email attachment.
+- **Sidebar panel** showing every restore point against every location, with restore, copy-between-locations and per-location delete.
+- An **automation event** (`backup_assistant_backup_finished`) and a sample **Lovelace dashboard**.
+
+## Requirements
+- Home Assistant **2026.10 or newer**. It's developed against 2026.12 on HA OS.
+- To email backups and get HTML emails, the built-in **SMTP** integration with a notify entity.
+- To use the Azure location, an Azure subscription and permission to create an app registration and role assignments.
 
 ## Built-in integrations first
 Backup Assistant uses the built-in backup features and integrations wherever they cover a need. Every location below appears under **Settings → System → Backups**. There you can choose it for automatic backups, restore from it, delete from it, and apply retention (keep X copies or Y days, set globally or per location).
@@ -76,13 +98,6 @@ A client secret also works instead of a certificate. A certificate is recommende
 
 The setup writes, reads and deletes a small test file to confirm access. When a credential expires, Home Assistant asks you to re-authenticate. To rotate a certificate ahead of time, use **Reconfigure** on the entry.
 
-## Development
-Tests use `pytest-homeassistant-custom-component` and run on Linux in CI:
-```bash
-uv sync --group dev
-uv run pytest
-```
-
 ## Dashboard
 - **Sidebar panel: Backup Assistant** (admins only; it appears once monitoring is set up). It shows:
   - a summary
@@ -92,3 +107,31 @@ uv run pytest
 
   Per backup you can **Restore** (choose the source location; it uses the stored encryption key unless you enter one), **Copy** it to locations that don't have it yet (the file is copied unchanged, so encryption is kept), or **Delete** it from selected locations.
 - **Lovelace:** [`docs/lovelace-dashboard.yaml`](docs/lovelace-dashboard.yaml) uses only built-in cards. Its location table updates itself as you add locations.
+
+## Security notes
+- Azure: the app only needs *Storage Blob Data Contributor* on the backup container. Turning off shared-key access on the storage account (see above) means a leaked key can't be used, because there isn't one.
+- The certificate and private key (or client secret) are stored in Home Assistant's `.storage` folder, like other integration credentials. Protect your Home Assistant backups and host accordingly.
+- Configuration backups are only emailed when they are **encrypted** with your backup encryption key. Without that key, the email attachment is useless.
+
+## Troubleshooting
+| Symptom | Fix |
+|---|---|
+| "Access was denied" while adding Azure | The role assignment is missing, has the wrong scope, or hasn't taken effect yet (wait up to 10 minutes). |
+| Azure location goes to *re-authenticate* | The certificate or secret expired or was removed from the app registration. Use **Reconfigure** to supply a new one. |
+| Email backup: "needs a notify entity from the SMTP integration" | Choose the SMTP integration's notify entity in Backup Assistant's monitoring options. |
+| Email backup: "over the email limit" | Raise *Maximum attachment size* (check your mail server's limit) or reduce what's in `/config`. |
+| All locations show *Stale* right after setup | No successful backup within the stale period yet. Run a backup, or set *Stale after* to 0. |
+
+Turn on debug logging with:
+```yaml
+logger:
+  logs:
+    custom_components.backup_assistant: debug
+```
+
+## Development
+Tests use `pytest-homeassistant-custom-component` and run on Linux in CI:
+```bash
+uv sync --group dev
+uv run pytest
+```

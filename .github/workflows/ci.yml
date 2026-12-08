@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - run: uv sync --group dev
       - run: uv run --with ruff ruff check .
       - run: uv run pytest -q
@@ -29,3 +29,5 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          # Brand icons are not yet submitted to home-assistant/brands
+          ignore: brands
