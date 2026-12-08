@@ -135,3 +135,6 @@ Tests use `pytest-homeassistant-custom-component` and run on Linux in CI:
 uv sync --group dev
 uv run pytest
 ```
+
+## License
+[MIT](LICENSE)

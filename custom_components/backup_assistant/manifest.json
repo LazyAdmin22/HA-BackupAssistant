@@ -6,10 +6,17 @@
     "notify",
     "smtp"
   ],
+  "categories": [
+    "computers_network.monitoring"
+  ],
   "codeowners": [
     "@LazyAdmin22"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud",
+    "host"
+  ],
   "dependencies": [
     "backup",
     "frontend",
@@ -28,5 +35,5 @@
     "azure-identity>=1.19.0",
     "azure-storage-blob>=12.24.0"
   ],
-  "version": "0.2.0"
+  "version": "0.2.1"
 }
