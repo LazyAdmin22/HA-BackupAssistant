@@ -1,0 +1,74 @@
+# Backup Assistant: sample dashboard using only built-in cards.
+# Settings → Dashboards → Add dashboard → "New dashboard from scratch" →
+# ⋮ → Raw configuration editor → paste this.
+# The markdown card lists every backup location automatically, so you don't
+# have to edit entity IDs when you add or remove locations.
+title: Backups
+views:
+  - title: Backups
+    path: backups
+    icon: mdi:backup-restore
+    cards:
+      - type: glance
+        title: Summary
+        columns: 4
+        entities:
+          - entity: sensor.backup_assistant_locations_with_problems
+            name: Problems
+          - entity: sensor.backup_assistant_backup_runs_7_days
+            name: Runs (7d)
+          - entity: sensor.backup_assistant_failed_runs_7_days
+            name: Failed (7d)
+          - entity: sensor.backup_assistant_last_backup_run
+            name: Last run
+      - type: markdown
+        title: Backup locations
+        content: |-
+          {% set statuses = integration_entities('backup_assistant')
+             | select('match', 'sensor\..*_status$') | list %}
+          | Location | Status | Backups | Size | Last success |
+          |---|---|---:|---:|---|
+          {% for s in statuses %}
+          {%- set base = s[:-7] %}
+          {%- set icon = {'ok': '✅', 'failed': '❌', 'stale': '⚠️', 'unreachable': '⛔'}.get(states(s), '❔') %}
+          {%- set last = states(base ~ '_last_successful_backup') %}
+          {%- set last = 'never' if last in ['unknown', 'unavailable'] else as_timestamp(last) | timestamp_custom('%Y-%m-%d %H:%M') %}
+          | {{ device_attr(device_id(s), 'name') | replace('Backup location ', '') }} | {{ icon }} {{ states(s) }} | {{ states(base ~ '_backups_stored') }} | {{ states(base ~ '_total_size') }} {{ state_attr(base ~ '_total_size', 'unit_of_measurement') or '' }} | {{ last }} |
+          {% endfor %}
+      - type: history-graph
+        title: Failed runs
+        hours_to_show: 168
+        entities:
+          - sensor.backup_assistant_failed_runs_7_days
+      - type: entities
+        title: Native backup status
+        entities:
+          - sensor.backup_backup_manager_state
+          - sensor.backup_next_scheduled_automatic_backup
+          - sensor.backup_last_successful_automatic_backup
+      - type: horizontal-stack
+        cards:
+          - type: button
+            name: Send report
+            icon: mdi:email-newsletter
+            tap_action:
+              action: perform-action
+              perform_action: backup_assistant.send_report
+              data:
+                days: 7
+              confirmation:
+                text: Email a backup report now?
+          - type: button
+            name: Email config backup
+            icon: mdi:email-lock
+            tap_action:
+              action: perform-action
+              perform_action: backup_assistant.email_config_backup
+              confirmation:
+                text: Create and email an encrypted configuration-only backup?
+          - type: button
+            name: Open panel
+            icon: mdi:backup-restore
+            tap_action:
+              action: navigate
+              navigation_path: /backup-assistant

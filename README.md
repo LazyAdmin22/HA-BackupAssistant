@@ -82,3 +82,13 @@ Tests use `pytest-homeassistant-custom-component` and run on Linux in CI:
 uv sync --group dev
 uv run pytest
 ```
+
+## Dashboard
+- **Sidebar panel: Backup Assistant** (admins only; it appears once monitoring is set up). It shows:
+  - a summary
+  - every location's health
+  - a **restore points by location** matrix: which locations hold each backup, whether it's encrypted, and failed uploads
+  - recent backup runs
+
+  Per backup you can **Restore** (choose the source location; it uses the stored encryption key unless you enter one), **Copy** it to locations that don't have it yet (the file is copied unchanged, so encryption is kept), or **Delete** it from selected locations.
+- **Lovelace:** [`docs/lovelace-dashboard.yaml`](docs/lovelace-dashboard.yaml) uses only built-in cards. Its location table updates itself as you add locations.

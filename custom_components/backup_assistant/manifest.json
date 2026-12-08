@@ -11,7 +11,11 @@
   ],
   "config_flow": true,
   "dependencies": [
-    "backup"
+    "backup",
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
   ],
   "documentation": "https://github.com/LazyAdmin22/HA-BackupAssistant",
   "integration_type": "service",

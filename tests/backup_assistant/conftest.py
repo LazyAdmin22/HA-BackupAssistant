@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Generator
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from homeassistant.components.backup import AgentBackup
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.backup_assistant.api.base import (
@@ -19,9 +23,13 @@ from custom_components.backup_assistant.const import (
     CONF_CLIENT_SECRET,
     CONF_CONTAINER_NAME,
     CONF_DESTINATION_TYPE,
+    CONF_KIND,
+    CONF_NOTIFY_ENTITY,
     CONF_TENANT_ID,
+    DEFAULT_MONITOR_OPTIONS,
     DEST_AZURE_BLOB,
     DOMAIN,
+    KIND_MONITOR,
 )
 
 TENANT = "11111111-1111-1111-1111-111111111111"
@@ -130,3 +138,35 @@ def config_entry() -> MockConfigEntry:
         data=AZURE_DATA,
         unique_id="azure_blob:contoso/home-assistant-backups",
     )
+
+
+@pytest.fixture
+async def monitor(
+    hass: HomeAssistant,
+    destination: FakeDestination,
+    config_entry: MockConfigEntry,
+    tmp_path: Path,
+) -> MockConfigEntry:
+    """Set up backup, one Azure destination and the monitor."""
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    assert await async_setup_component(hass, "backup", {})
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    entity_registry = er.async_get(hass)
+    entity_registry.async_get_or_create(
+        "notify", "smtp", "mail", suggested_object_id="mail"
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_KIND: KIND_MONITOR},
+        options={
+            **DEFAULT_MONITOR_OPTIONS,
+            CONF_NOTIFY_ENTITY: "notify.mail",
+            "alert_on_success": True,
+        },
+        unique_id=KIND_MONITOR,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry

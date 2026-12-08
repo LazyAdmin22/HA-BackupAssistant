@@ -12,10 +12,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.components import frontend, panel_custom
 from homeassistant.components.backup import AgentBackup
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -64,9 +67,15 @@ from .messaging import (
     async_send_report,
 )
 from .monitor import BackupMonitorCoordinator
+from .websocket_api import async_register_websocket_commands
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 MONITOR_PLATFORMS = [Platform.SENSOR]
+
+PANEL_URL_PATH = "backup-assistant"
+PANEL_STATIC_URL = f"/{DOMAIN}_static"
+PANEL_MODULE = "backup-assistant-panel.js"
+DATA_STATIC_REGISTERED = f"{DOMAIN}_static_registered"
 
 
 @dataclass
@@ -106,7 +115,8 @@ def _get_monitor_entry(hass: HomeAssistant) -> MonitorConfigEntry:
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register actions."""
+    """Register actions and the panel's WebSocket commands."""
+    async_register_websocket_commands(hass)
 
     async def _send_report(call: ServiceCall) -> None:
         entry = _get_monitor_entry(hass)
@@ -142,6 +152,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if _is_monitor(entry):
+        frontend.async_remove_panel(hass, PANEL_URL_PATH, warn_if_unknown=False)
         return await hass.config_entries.async_unload_platforms(
             entry, MONITOR_PLATFORMS
         )
@@ -216,7 +227,31 @@ async def _async_setup_monitor(hass: HomeAssistant, entry: MonitorConfigEntry) -
     entry.async_on_unload(_async_schedule(hass, entry))
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, MONITOR_PLATFORMS)
+    await _async_register_panel(hass)
     return True
+
+
+async def _async_register_panel(hass: HomeAssistant) -> None:
+    """Serve the panel JS and add the sidebar entry (admins only)."""
+    if not hass.data.get(DATA_STATIC_REGISTERED):
+        await hass.http.async_register_static_paths(
+            [
+                StaticPathConfig(
+                    PANEL_STATIC_URL, str(Path(__file__).parent / "www"), False
+                )
+            ]
+        )
+        hass.data[DATA_STATIC_REGISTERED] = True
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path=PANEL_URL_PATH,
+        webcomponent_name="backup-assistant-panel",
+        sidebar_title="Backup Assistant",
+        sidebar_icon="mdi:backup-restore",
+        module_url=f"{PANEL_STATIC_URL}/{PANEL_MODULE}",
+        require_admin=True,
+        config={},
+    )
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:

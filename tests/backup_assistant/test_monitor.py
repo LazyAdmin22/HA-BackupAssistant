@@ -22,7 +22,6 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -30,19 +29,14 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.backup_assistant.const import (
-    CONF_KIND,
-    CONF_NOTIFY_ENTITY,
     DEFAULT_MONITOR_OPTIONS,
     DOMAIN,
     EMAIL_BACKUP_MARKER,
     EVENT_BACKUP_FINISHED,
-    KIND_MONITOR,
 )
 from custom_components.backup_assistant.history import BackupHistory, BackupRun
 from custom_components.backup_assistant.messaging import build_report, human_size
 from custom_components.backup_assistant.monitor import compute_status
-
-from .conftest import FakeDestination
 
 NOW = dt_util.utcnow()
 
@@ -158,38 +152,6 @@ async def test_monitor_config_and_options_flow(hass: HomeAssistant) -> None:
             {**DEFAULT_MONITOR_OPTIONS, "notify_entity": "notify.mail"},
         )
     assert entry.options["notify_entity"] == "notify.mail"
-
-
-@pytest.fixture
-async def monitor(
-    hass: HomeAssistant,
-    destination: FakeDestination,
-    config_entry: MockConfigEntry,
-    tmp_path: Path,
-) -> MockConfigEntry:
-    """Set up backup, one Azure destination and the monitor."""
-    hass.config.media_dirs = {"local": str(tmp_path)}
-    assert await async_setup_component(hass, "backup", {})
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    entity_registry = er.async_get(hass)
-    entity_registry.async_get_or_create(
-        "notify", "smtp", "mail", suggested_object_id="mail"
-    )
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_KIND: KIND_MONITOR},
-        options={
-            **DEFAULT_MONITOR_OPTIONS,
-            CONF_NOTIFY_ENTITY: "notify.mail",
-            "alert_on_success": True,
-        },
-        unique_id=KIND_MONITOR,
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    return entry
 
 
 async def test_sensors_created(
@@ -347,3 +309,30 @@ async def test_email_config_backup_too_large(
     ):
         await hass.services.async_call(DOMAIN, "email_config_backup", blocking=True)
     delete.assert_awaited_once()
+
+
+async def test_dashboard_template_renders(
+    hass: HomeAssistant, monitor: MockConfigEntry
+) -> None:
+    """The sample dashboard's location table renders against real entities."""
+    import yaml  # noqa: PLC0415
+    from homeassistant.helpers.template import Template  # noqa: PLC0415
+
+    doc = yaml.safe_load(
+        (Path(__file__).parents[2] / "docs" / "lovelace-dashboard.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    cards = doc["views"][0]["cards"]
+    content = next(c for c in cards if c["type"] == "markdown")["content"]
+    rendered = Template(content, hass).async_render(parse_result=False)
+    lines = [line for line in rendered.splitlines() if line.startswith("|")]
+    assert any("Azure Blob contoso" in line for line in lines), rendered
+    assert all(line.count("|") == 6 for line in lines), rendered
+    for entity_id in (
+        "sensor.backup_assistant_failed_runs_7_days",
+        "sensor.backup_assistant_locations_with_problems",
+        "sensor.backup_assistant_backup_runs_7_days",
+        "sensor.backup_assistant_last_backup_run",
+    ):
+        assert hass.states.get(entity_id), entity_id
