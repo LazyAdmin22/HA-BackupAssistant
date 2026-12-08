@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
@@ -172,3 +174,40 @@ async def test_reconfigure(
     )
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data[CONF_CLIENT_SECRET] == "new"
+
+
+async def test_onedrive_hands_off_to_builtin(hass: HomeAssistant) -> None:
+    """The OneDrive option continues in the built-in integration's flow."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert "onedrive_for_business" in result["menu_options"]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "onedrive_for_business"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "continue_in_onedrive"
+    _, flow_id = result["next_flow"]
+    assert hass.config_entries.flow.async_get(flow_id)["handler"] == (
+        "onedrive_for_business"
+    )
+
+
+async def test_onedrive_falls_back_to_link(hass: HomeAssistant) -> None:
+    """If the built-in flow can't start, a setup link is shown instead."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    original = hass.config_entries.flow.async_init
+
+    async def _init(handler, *args, **kwargs):
+        if handler == "onedrive_for_business":
+            raise RuntimeError("not available")
+        return await original(handler, *args, **kwargs)
+
+    with patch.object(hass.config_entries.flow, "async_init", side_effect=_init):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": "onedrive_for_business"}
+        )
+    assert result["reason"] == "open_onedrive_setup"
+    assert "domain=onedrive_for_business" in result["description_placeholders"]["url"]

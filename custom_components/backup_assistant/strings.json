@@ -3,10 +3,11 @@
     "step": {
       "user": {
         "title": "Backup Assistant",
-        "description": "Add monitoring and reports for all backup locations, or add an Azure Blob Storage backup location.",
+        "description": "Add monitoring and reports for all backup locations, or add a backup location.",
         "menu_options": {
           "monitor": "Monitoring, alerts & reports (all backup locations)",
-          "azure_blob": "Azure Blob Storage location (Entra ID service principal)"
+          "azure_blob": "Azure Blob Storage location (Entra ID service principal)",
+          "onedrive_for_business": "OneDrive for Business location (opens the built-in integration's setup)"
         }
       },
       "azure_blob": {
@@ -65,7 +66,7 @@
           "email_max_mb": "Maximum attachment size (MB)"
         },
         "data_description": {
-          "notify_entity": "Use a notify entity from the SMTP integration for HTML email and the config backup attachment. Other notify entities receive plain text alerts and reports.",
+          "notify_entity": "Pick the notify entity for alerts and reports. With the SMTP integration, every email address is its own notify entity: go to Settings → Devices & services → SMTP → **Add recipient** first. To email several people, use a distribution list or shared mailbox address. The SMTP entity also gets HTML email and the configuration backup attachment.",
           "alert_on_failure": "Send an alert when a backup fails, an upload to a location fails, or a location becomes stale or unreachable.",
           "stale_hours": "A location is stale when it has had no successful backup for this long. 0 turns it off.",
           "report_time": "Weekly runs happen on Mondays.",
@@ -89,7 +90,9 @@
     "abort": {
       "already_configured": "This is already configured.",
       "reauth_successful": "Credentials updated.",
-      "reconfigure_successful": "Credentials updated."
+      "reconfigure_successful": "Credentials updated.",
+      "continue_in_onedrive": "Continuing with the built-in OneDrive for Business setup.",
+      "open_onedrive_setup": "Open the [OneDrive for Business setup]({url}) to add OneDrive as a backup location. Backup Assistant monitors it automatically."
     }
   },
   "exceptions": {
@@ -149,7 +152,7 @@
           "email_max_mb": "Maximum attachment size (MB)"
         },
         "data_description": {
-          "notify_entity": "Use a notify entity from the SMTP integration for HTML email and the config backup attachment. Other notify entities receive plain text alerts and reports.",
+          "notify_entity": "Pick the notify entity for alerts and reports. With the SMTP integration, every email address is its own notify entity: go to Settings → Devices & services → SMTP → **Add recipient** first. To email several people, use a distribution list or shared mailbox address. The SMTP entity also gets HTML email and the configuration backup attachment.",
           "alert_on_failure": "Send an alert when a backup fails, an upload to a location fails, or a location becomes stale or unreachable.",
           "stale_hours": "A location is stale when it has had no successful backup for this long. 0 turns it off.",
           "report_time": "Weekly runs happen on Mondays.",

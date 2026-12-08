@@ -9,12 +9,15 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
+    SOURCE_USER,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
+    FlowType,
     OptionsFlow,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -65,6 +68,9 @@ from .const import (
     LOGGER,
 )
 from .factory import async_create_destination
+
+ONEDRIVE_DOMAIN = "onedrive_for_business"
+ONEDRIVE_SETUP_URL = f"/config/integrations/dashboard/add?domain={ONEDRIVE_DOMAIN}"
 
 ACCOUNT_RE = re.compile(r"^[a-z0-9]{3,24}$")
 CONTAINER_RE = re.compile(r"^(?!-)(?!.*--)[a-z0-9-]{3,63}(?<!-)$")
@@ -163,13 +169,38 @@ class BackupAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose what to add."""
-        options = [DEST_AZURE_BLOB]
+        options = [DEST_AZURE_BLOB, ONEDRIVE_DOMAIN]
         if not any(
             entry.data.get(CONF_KIND) == KIND_MONITOR
             for entry in self._async_current_entries(include_ignore=False)
         ):
             options.insert(0, KIND_MONITOR)
         return self.async_show_menu(step_id="user", menu_options=options)
+
+    async def async_step_onedrive_for_business(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Hand off to the built-in OneDrive for Business integration."""
+        try:
+            result = await self.hass.config_entries.flow.async_init(
+                ONEDRIVE_DOMAIN, context={"source": SOURCE_USER}
+            )
+        except Exception:  # noqa: BLE001 - fall back to a link
+            LOGGER.exception("Could not start the OneDrive for Business setup")
+            result = None
+        if result is not None and result["type"] in (
+            FlowResultType.FORM,
+            FlowResultType.MENU,
+            FlowResultType.EXTERNAL_STEP,
+        ):
+            return self.async_abort(
+                reason="continue_in_onedrive",
+                next_flow=(FlowType.CONFIG_FLOW, result["flow_id"]),
+            )
+        return self.async_abort(
+            reason="open_onedrive_setup",
+            description_placeholders={"url": ONEDRIVE_SETUP_URL},
+        )
 
     async def async_step_monitor(
         self, user_input: dict[str, Any] | None = None

@@ -29,15 +29,15 @@ Backup Assistant uses the built-in backup features and integrations wherever the
 
 | Need | Use | Notes |
 |---|---|---|
-| OneDrive for Business | Built-in **OneDrive for Business** integration | Uses your own Entra app registration (Application Credentials) |
+| OneDrive for Business | Built-in **OneDrive for Business** integration | Add it from **Backup Assistant → OneDrive for Business**, which opens the built-in setup, or add it directly. It uses your own Entra app registration (Application Credentials) |
 | Windows SMB share | Built-in **Network storage**: Settings → System → Storage → *Add network storage*, usage **Backup** | HA OS / Supervised. For a domain account, enter the user as `DOMAIN\user`. For a local account, enter just `user`. Needs SMB 2.1 or newer |
 | Azure Blob Storage | **Backup Assistant → Azure Blob Storage location** | The built-in Azure Storage integration needs the account key. This one uses Entra ID + RBAC scoped to the container |
-| Email | Built-in **SMTP** integration | Microsoft 365: use an SMTP relay connector or Direct Send, because basic-auth SMTP AUTH is being retired |
+| Email | Built-in **SMTP** integration | See [Email setup (SMTP)](#email-setup-smtp) |
 | Monitoring, alerts, reports, config backup by email | **Backup Assistant → Monitoring, alerts & reports** | Covers *all* of the locations above |
 
 ## Monitoring, alerts & reports
 Add **Backup Assistant → Monitoring, alerts & reports** (once). Then choose:
-- **A notify entity.** Pick one from the SMTP integration to get HTML email and the config backup attachment. Any other notify entity gets plain-text alerts and reports.
+- **A notify entity** (see [Email setup (SMTP)](#email-setup-smtp)). Pick one from the SMTP integration to get HTML email and the config backup attachment. Any other notify entity gets plain-text alerts and reports.
 - **Alerts:** failed backups, failed uploads to individual locations, locations that are *stale* (no successful backup for N hours) or *unreachable*, and optionally successful backups. Each location problem also shows up under Settings → Repairs.
 - **Scheduled reports:** daily or weekly (Monday) HTML reports. Each one lists every location's status, backup count, total size, newest and oldest restore point and last successful upload, plus the backup runs in the period.
 - **Configuration-only email backup:** daily, weekly or on demand. It creates an **encrypted** backup without the database, add-ons or media and emails it, as long as it's under the size limit (20 MB by default). The temporary local copy is then deleted. To restore, go to Settings → System → Backups → ⋮ → *Upload backup*. You need the encryption key from your Emergency Kit.
@@ -47,6 +47,23 @@ What you get:
 - **Summary sensors:** failed runs (7 days), backup runs (7 days), last backup run, locations with problems.
 - **Actions:** `backup_assistant.send_report` (optional `days`) and `backup_assistant.email_config_backup`.
 - **Event:** `backup_assistant_backup_finished` (state, reason, backup_id, succeeded_agents, failed_agents), for your own automations.
+
+## Email setup (SMTP)
+Backup Assistant sends email through Home Assistant's built-in [SMTP integration](https://www.home-assistant.io/integrations/smtp/). In SMTP, **each email address is a separate recipient**, and each recipient becomes its own notify entity. That's why the monitoring screen asks for an entity instead of an email address.
+
+1. **Add the mail server (once).** Settings → Devices & services → **Add integration** → **SMTP**. Enter:
+   - **Host** and **Port**: usually `587` with **STARTTLS**, or `465` with **SSL/TLS**
+   - **Sender email**, plus an optional **Sender name**
+   - **Username** and **Password**, if your server needs them (an app password for providers that use 2-step sign-in)
+2. **Add each recipient.** On the SMTP integration's page, select **Add recipient**, then enter the **Email** address and a **Name**. Home Assistant creates a notify entity for that address, for example `notify.backup_alerts`.
+3. **Choose it in Backup Assistant.** Settings → Devices & services → Backup Assistant → **Monitoring, alerts & reports** → **Configure** → *Email / notification entity*.
+4. **Test it.** Run the action `backup_assistant.send_report` from Developer tools → Actions.
+
+Tips:
+- **Several people:** the monitoring settings take one notify entity, so send to a distribution list, group or shared mailbox address that reaches everyone.
+- **Microsoft 365:** password-based SMTP sign-in (SMTP AUTH) is being retired. Use an [SMTP relay connector](https://learn.microsoft.com/exchange/mail-flow-best-practices/how-to-set-up-a-multifunction-device-or-application-to-send-email-using-microsoft-365-or-office-365) (send from your public IP to your tenant's MX endpoint on port 25) or Direct Send (internal recipients only). Neither needs a password.
+- **Gmail / Outlook.com:** use `smtp.gmail.com` or `smtp-mail.outlook.com` on port 587 with STARTTLS and an app password.
+- **Attachments:** the configuration backup is only sent through an **SMTP** notify entity, because other notify services can't carry attachments. Check your mail server's size limit against *Maximum attachment size*.
 
 ## Install (Home Assistant Marketplace)
 Starting with Home Assistant 2026.11, HACS is built in as the **Marketplace**. You need an admin account and a GitHub account connected to the Marketplace (it asks you to sign in the first time).
