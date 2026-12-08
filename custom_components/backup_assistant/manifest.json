@@ -1,0 +1,28 @@
+{
+  "domain": "backup_assistant",
+  "name": "Backup Assistant",
+  "after_dependencies": [
+    "media_source",
+    "notify",
+    "smtp"
+  ],
+  "codeowners": [
+    "@LazyAdmin22"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "backup"
+  ],
+  "documentation": "https://github.com/LazyAdmin22/HA-BackupAssistant",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/LazyAdmin22/HA-BackupAssistant/issues",
+  "loggers": [
+    "azure"
+  ],
+  "requirements": [
+    "azure-identity>=1.19.0",
+    "azure-storage-blob>=12.24.0"
+  ],
+  "version": "0.2.0"
+}

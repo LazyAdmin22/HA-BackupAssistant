@@ -1,0 +1,26 @@
+[project]
+name = "ha-backup-assistant"
+version = "0.1.0"
+requires-python = ">=3.13"
+
+[dependency-groups]
+dev = [
+  "pytest-homeassistant-custom-component",
+  "azure-identity>=1.19.0",
+  "azure-storage-blob>=12.24.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "PL", "BLE", "RUF"]
+ignore = ["PLR0911", "PLR0913", "PLR0917", "PLR2004", "B027", "RUF001"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["E501", "PLW0108"]

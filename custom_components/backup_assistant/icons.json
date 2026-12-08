@@ -1,0 +1,24 @@
+{
+  "services": {
+    "send_report": { "service": "mdi:email-newsletter" },
+    "email_config_backup": { "service": "mdi:email-lock" }
+  },
+  "entity": {
+    "sensor": {
+      "location_status": {
+        "default": "mdi:cloud-check",
+        "state": {
+          "failed": "mdi:cloud-alert",
+          "stale": "mdi:cloud-clock",
+          "unreachable": "mdi:cloud-off"
+        }
+      },
+      "backup_count": { "default": "mdi:archive" },
+      "total_size": { "default": "mdi:harddisk" },
+      "failures_7d": { "default": "mdi:alert-circle" },
+      "runs_7d": { "default": "mdi:backup-restore" },
+      "last_run": { "default": "mdi:backup-restore" },
+      "locations_with_problems": { "default": "mdi:alert" }
+    }
+  }
+}

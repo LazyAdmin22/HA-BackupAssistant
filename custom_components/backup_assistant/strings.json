@@ -1,0 +1,245 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Backup Assistant",
+        "description": "Add monitoring and reports for all backup locations, or add an Azure Blob Storage backup location.",
+        "menu_options": {
+          "monitor": "Monitoring, alerts & reports (all backup locations)",
+          "azure_blob": "Azure Blob Storage location (Entra ID service principal)"
+        }
+      },
+      "azure_blob": {
+        "title": "Azure Blob Storage",
+        "description": "Use an Entra ID app registration that has the **Storage Blob Data Contributor** role on the container. Provide either a PEM certificate (recommended) or a client secret.",
+        "data": {
+          "account_name": "Storage account name",
+          "container_name": "Container name",
+          "tenant_id": "Directory (tenant) ID",
+          "client_id": "Application (client) ID",
+          "certificate_pem": "Certificate (PEM, including private key)",
+          "certificate_password": "Certificate private key password",
+          "client_secret": "Client secret"
+        },
+        "data_description": {
+          "account_name": "Just the name, e.g. `contosobackups`, not the URL.",
+          "container_name": "The container must already exist.",
+          "certificate_pem": "Paste the PEM containing both the certificate and its private key. Upload the public certificate to the app registration.",
+          "certificate_password": "Only needed if the private key is encrypted.",
+          "client_secret": "Leave empty when using a certificate."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Update credentials for {name}",
+        "description": "The stored credentials were rejected. Provide a new certificate or client secret.",
+        "data": {
+          "tenant_id": "Directory (tenant) ID",
+          "client_id": "Application (client) ID",
+          "certificate_pem": "Certificate (PEM, including private key)",
+          "certificate_password": "Certificate private key password",
+          "client_secret": "Client secret"
+        }
+      },
+      "reconfigure": {
+        "title": "Update credentials for {name}",
+        "description": "Rotate the certificate or client secret used by this destination.",
+        "data": {
+          "tenant_id": "Directory (tenant) ID",
+          "client_id": "Application (client) ID",
+          "certificate_pem": "Certificate (PEM, including private key)",
+          "certificate_password": "Certificate private key password",
+          "client_secret": "Client secret"
+        }
+      },
+      "monitor": {
+        "title": "Monitoring, alerts & reports",
+        "description": "Watches every backup location configured in Settings → System → Backups.",
+        "data": {
+          "notify_entity": "Email / notification entity",
+          "alert_on_failure": "Alert on failures",
+          "alert_on_success": "Alert on success",
+          "stale_hours": "Stale after (hours)",
+          "report_frequency": "Backup report",
+          "report_time": "Time for scheduled report / email backup",
+          "email_backup_frequency": "Email configuration-only backup",
+          "email_max_mb": "Maximum attachment size (MB)"
+        },
+        "data_description": {
+          "notify_entity": "Use a notify entity from the SMTP integration for HTML email and the config backup attachment. Other notify entities receive plain text alerts and reports.",
+          "alert_on_failure": "Send an alert when a backup fails, an upload to a location fails, or a location becomes stale or unreachable.",
+          "stale_hours": "A location is stale when it has had no successful backup for this long. 0 turns it off.",
+          "report_time": "Weekly runs happen on Mondays.",
+          "email_backup_frequency": "Emails an encrypted backup without the database, add-ons or media.",
+          "email_max_mb": "Larger configuration backups are not emailed. Most mail servers accept 20–35 MB."
+        }
+      }
+    },
+    "error": {
+      "invalid_guid": "Must be a GUID.",
+      "certificate_or_secret": "Provide exactly one of: a certificate or a client secret.",
+      "invalid_certificate": "The certificate could not be read. It must be PEM and include the private key.",
+      "invalid_auth": "Entra ID rejected the credentials. Check the tenant ID, client ID and certificate/secret.",
+      "forbidden": "Signed in, but access was denied. Check the role assignment (it can take up to 10 minutes to apply).",
+      "not_found": "The storage location was not found.",
+      "invalid_account_name": "3–24 lowercase letters and digits.",
+      "invalid_container_name": "3–63 lowercase letters, digits and single hyphens.",
+      "cannot_connect": "Failed to connect.",
+      "unknown": "Unexpected error; see the log."
+    },
+    "abort": {
+      "already_configured": "This is already configured.",
+      "reauth_successful": "Credentials updated.",
+      "reconfigure_successful": "Credentials updated."
+    }
+  },
+  "exceptions": {
+    "invalid_certificate": {
+      "message": "The configured certificate could not be read."
+    },
+    "invalid_auth": {
+      "message": "Authentication with Microsoft Entra ID failed."
+    },
+    "destination_unavailable": {
+      "message": "The backup destination is not accessible: {error}"
+    },
+    "cannot_connect": {
+      "message": "Could not connect to the backup destination: {error}"
+    },
+    "monitor_not_loaded": {
+      "message": "Set up 'Monitoring, alerts & reports' in Backup Assistant first."
+    },
+    "no_notify_entity": {
+      "message": "Select a notification entity in the Backup Assistant monitoring options first."
+    },
+    "attachment_needs_smtp": {
+      "message": "Emailing a backup needs a notify entity from the SMTP integration."
+    },
+    "no_backup_password": {
+      "message": "No backup encryption key is set. Set up automatic backups in Settings → System → Backups first."
+    },
+    "no_local_agent": {
+      "message": "No local backup location is available."
+    },
+    "no_media_dir": {
+      "message": "No local media folder is configured."
+    },
+    "backup_failed": {
+      "message": "Creating the configuration backup failed: {error}"
+    },
+    "backup_not_encrypted": {
+      "message": "The configuration backup is not encrypted, so it was not emailed. Turn on encryption for the local backup location."
+    },
+    "backup_too_large": {
+      "message": "The configuration backup is {size}, which is over the {limit} email limit."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Monitoring, alerts & reports",
+        "description": "Watches every backup location configured in Settings → System → Backups.",
+        "data": {
+          "notify_entity": "Email / notification entity",
+          "alert_on_failure": "Alert on failures",
+          "alert_on_success": "Alert on success",
+          "stale_hours": "Stale after (hours)",
+          "report_frequency": "Backup report",
+          "report_time": "Time for scheduled report / email backup",
+          "email_backup_frequency": "Email configuration-only backup",
+          "email_max_mb": "Maximum attachment size (MB)"
+        },
+        "data_description": {
+          "notify_entity": "Use a notify entity from the SMTP integration for HTML email and the config backup attachment. Other notify entities receive plain text alerts and reports.",
+          "alert_on_failure": "Send an alert when a backup fails, an upload to a location fails, or a location becomes stale or unreachable.",
+          "stale_hours": "A location is stale when it has had no successful backup for this long. 0 turns it off.",
+          "report_time": "Weekly runs happen on Mondays.",
+          "email_backup_frequency": "Emails an encrypted backup without the database, add-ons or media.",
+          "email_max_mb": "Larger configuration backups are not emailed. Most mail servers accept 20–35 MB."
+        }
+      }
+    }
+  },
+  "selector": {
+    "frequency": {
+      "options": {
+        "off": "Off",
+        "daily": "Daily",
+        "weekly": "Weekly (Monday)"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "location_status": {
+        "name": "Status",
+        "state": {
+          "ok": "OK",
+          "failed": "Failed",
+          "stale": "Stale",
+          "unreachable": "Unreachable"
+        }
+      },
+      "last_success": {
+        "name": "Last successful backup"
+      },
+      "backup_count": {
+        "name": "Backups stored"
+      },
+      "total_size": {
+        "name": "Total size"
+      },
+      "newest_backup": {
+        "name": "Newest backup"
+      },
+      "oldest_backup": {
+        "name": "Oldest backup"
+      },
+      "failures_7d": {
+        "name": "Failed runs (7 days)"
+      },
+      "runs_7d": {
+        "name": "Backup runs (7 days)"
+      },
+      "last_run": {
+        "name": "Last backup run",
+        "state": {
+          "completed": "Completed",
+          "failed": "Failed"
+        }
+      },
+      "locations_with_problems": {
+        "name": "Locations with problems"
+      }
+    }
+  },
+  "services": {
+    "send_report": {
+      "name": "Send backup report",
+      "description": "Emails a backup report now.",
+      "fields": {
+        "days": {
+          "name": "Days",
+          "description": "How many days of backup runs to include."
+        }
+      }
+    },
+    "email_config_backup": {
+      "name": "Email configuration backup",
+      "description": "Creates an encrypted configuration-only backup (no database, add-ons or media) and emails it as an attachment through the SMTP notify entity."
+    }
+  },
+  "issues": {
+    "location_failed": {
+      "title": "Backup upload to {name} failed",
+      "description": "The most recent backup could not be uploaded to {name}. Check the log and the location's integration."
+    },
+    "location_stale": {
+      "title": "No recent backup in {name}",
+      "description": "{name} has had no successful backup within the configured stale period. Check the automatic backup settings."
+    },
+    "location_unreachable": {
+      "title": "Backup location {name} is unreachable",
+      "description": "Home Assistant could not list the backups stored in {name}."
+    }
+  }
+}
