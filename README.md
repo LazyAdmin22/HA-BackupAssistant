@@ -88,9 +88,14 @@ Starting with Home Assistant 2026.11, HACS is built in as the **Marketplace**. Y
 ## Azure Blob Storage setup
 Backup Assistant signs in with an Entra ID app registration and a certificate, which is Microsoft's recommended option for an app running outside Azure without a managed identity. No account keys or secrets are needed. You need permission to create app registrations and role assignments (for example *Application Developer* plus *Owner* on the subscription).
 
-1. In Home Assistant, add **Backup Assistant → Azure Blob Storage location → Create a certificate for me**, then enter a storage account and container name. They're created if they don't exist.
-2. Home Assistant creates the key pair and shows a command containing the public certificate. Run it in [Azure Cloud Shell](https://shell.azure.com) (Bash). Keep the Home Assistant window open.
-3. Enter the tenant ID and client ID that the command prints. Azure can take up to 10 minutes to apply them, so if it fails, wait and submit again.
+1. In Home Assistant, go to **Settings → Devices & services → Add integration → Backup Assistant**. If Backup Assistant is already listed there, open it and use its add button instead (not **Reconfigure**).
+2. Choose **Azure Blob Storage location → Create a certificate for me**, then enter a storage account and container name. They're created if they don't exist.
+3. Home Assistant creates the key pair and shows a command containing the public certificate. Keep this window open.
+4. Open [Azure Cloud Shell](https://shell.azure.com) and make sure it's **Bash**. If the prompt starts with `PS`, choose **Switch to Bash**. Paste the whole command and run it.
+5. Enter the tenant ID and client ID that the command prints into the Home Assistant window. Azure can take up to 10 minutes to apply them, so if it fails, wait and submit again.
+6. Choose the new location for automatic backups under **Settings → System → Backups**. To copy the backups you already have, use [Sync local backups](#copy-and-sync-backups).
+
+To run a downloaded copy of the script instead, upload it to Cloud Shell and replace `bash <(curl ...)` in the command with `bash setup-azure.sh`.
 
 The private key never leaves Home Assistant.
 
@@ -135,10 +140,25 @@ az role assignment create --assignee <appId> --role "Storage Blob Data Contribut
   - a **restore points by location** matrix: which locations hold each backup, whether it's encrypted, and failed uploads
   - recent backup runs
 
-  Per backup you can **Restore** (choose the source location; it uses the stored encryption key unless you enter one), **Copy** it to locations that don't have it yet (the file is copied unchanged, so encryption is kept), or **Delete** it from selected locations.
-
-  **Sync local backups** copies every backup in local storage to the locations you pick that don't have it yet. The **Copy status** section shows each copy's progress and result. Copies run one at a time in the background, so you can close the panel, but a Home Assistant restart stops them. Retention still applies: a location that keeps fewer copies removes the extra ones at the next automatic backup.
+  Per backup you can **Restore** (choose the source location; it uses the stored encryption key unless you enter one), **Copy** it to other locations, or **Delete** it from selected locations.
 - **Lovelace:** [`docs/lovelace-dashboard.yaml`](docs/lovelace-dashboard.yaml) uses only built-in cards. Its location table updates itself as you add locations.
+
+## Copy and sync backups
+Both are in the **Backup Assistant** sidebar panel, under **Restore points by location**.
+
+- **Sync local backups** (button at the top right of that section) copies every backup in local storage to other locations that don't have it yet, for example after adding a new location:
+  1. Select **Sync local backups**.
+  2. Untick any location you want to leave out. The dialog shows how many copies it will make and their total size.
+  3. Select **Start**.
+- **Copy** (on a backup's row) copies that one backup to the locations you pick.
+
+**Copy status**, above the tables, shows overall progress and each copy's state: waiting, percentage, copied, already there, or why it failed. Select **Dismiss** to clear it.
+
+Good to know:
+- Copies run one at a time in the background, so you can close the panel. A Home Assistant restart stops them, and there's no stop button. Run the sync again to copy what's still missing.
+- Files are copied unchanged, so an encrypted backup stays encrypted and an unencrypted one stays unencrypted.
+- Retention still applies: a location that keeps fewer copies removes the extra ones at the next automatic backup.
+- Sync is something you run by hand. For new backups, select the locations in the automatic backup settings.
 
 ## Security notes
 - Azure: the app only needs *Storage Blob Data Contributor* on the backup container. Turning off shared-key access on the storage account (see above) means a leaked key can't be used, because there isn't one.
@@ -149,6 +169,9 @@ az role assignment create --assignee <appId> --role "Storage Blob Data Contribut
 | Symptom | Fix |
 |---|---|
 | "Access was denied" while adding Azure | The role assignment is missing, has the wrong scope, or hasn't taken effect yet (wait up to 10 minutes). Also check the storage account firewall. |
+| Cloud Shell: "ResourceUnavailable: Program 'setup-azure.sh' failed to run" | You're in PowerShell. Switch to **Bash** and run it with `bash setup-azure.sh ...`. |
+| Setup script: "--cert must be the long text..." | Copy the whole value after `--cert` from the command Home Assistant shows. It starts with `MII`. |
+| No **Sync local backups** button | Press **Ctrl+F5** (in the app, reset the frontend cache). The button needs local storage and at least one other location. |
 | Azure location goes to *re-authenticate* | The certificate or secret expired or was removed from the app registration. Use **Reconfigure** to create or supply a new one. |
 | Email backup: "needs a notify entity from the SMTP integration" | Choose the SMTP integration's notify entity in Backup Assistant's monitoring options. |
 | Email backup: "over the email limit" | Raise *Maximum attachment size* (check your mail server's limit) or reduce what's in `/config`. |
