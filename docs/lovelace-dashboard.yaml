@@ -25,7 +25,7 @@ views:
         title: Backup locations
         content: |-
           {% set statuses = integration_entities('backup_assistant')
-             | select('match', 'sensor\..*_status$') | list %}
+             | select('match', 'sensor[.].*_status$') | list %}
           | Location | Status | Backups | Size | Last success |
           |---|---|---:|---:|---|
           {% for s in statuses %}
