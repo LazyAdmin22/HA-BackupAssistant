@@ -26,6 +26,13 @@ const when = (iso) => {
 
 const STATUS_LABEL = { ok: "OK", failed: "Failed", stale: "Stale", unreachable: "Unreachable" };
 
+const ACTIVE = ["pending", "copying"];
+
+const percent = (done, total) => (total ? Math.min(100, Math.floor((done / total) * 100)) : 0);
+
+const bar = (value, tone = "") =>
+  `<div class="bar ${tone}" role="progressbar" aria-valuenow="${value}" aria-valuemin="0" aria-valuemax="100"><div style="width:${value}%"></div></div>`;
+
 class BackupAssistantPanel extends HTMLElement {
   constructor() {
     super();
@@ -35,6 +42,38 @@ class BackupAssistantPanel extends HTMLElement {
     this._busy = false;
     this._message = null;
     this._loaded = false;
+    this._transfers = [];
+    this._unsubscribe = null;
+  }
+
+  connectedCallback() {
+    if (this._hass) this._subscribe();
+  }
+
+  disconnectedCallback() {
+    this._unsubscribe?.then((unsubscribe) => unsubscribe()).catch(() => {});
+    this._unsubscribe = null;
+  }
+
+  _subscribe() {
+    if (this._unsubscribe) return;
+    this._unsubscribe = this._hass.connection.subscribeMessage(
+      (event) => this._onTransfers(event.transfers),
+      { type: "backup_assistant/subscribe_transfers" },
+    );
+    this._unsubscribe.catch((err) => {
+      this._message = `Copy progress is unavailable: ${err.message || err}`;
+      this._render();
+    });
+  }
+
+  _onTransfers(transfers) {
+    const finished = (list) => list.filter((t) => !ACTIVE.includes(t.state)).length;
+    const another = finished(transfers) > finished(this._transfers);
+    this._transfers = transfers;
+    // Reload after each finished copy so the tables show where backups are now.
+    if (another) this._load();
+    else this._render();
   }
 
   set hass(hass) {
@@ -42,6 +81,7 @@ class BackupAssistantPanel extends HTMLElement {
     if (this._menuButton) this._menuButton.hass = hass;
     if (!this._loaded) {
       this._loaded = true;
+      this._subscribe();
       this._load();
     }
   }
@@ -87,7 +127,7 @@ class BackupAssistantPanel extends HTMLElement {
 
   // ---------- dialogs ----------
 
-  _openDialog(title, bodyHtml, confirmLabel, onConfirm, danger = false) {
+  _openDialog(title, bodyHtml, confirmLabel, onConfirm, danger = false, onInput = null) {
     const dialog = this.shadowRoot.getElementById("dialog");
     dialog.innerHTML = `
       <form method="dialog">
@@ -102,6 +142,7 @@ class BackupAssistantPanel extends HTMLElement {
     const validate = () => {
       const typed = dialog.querySelector("[data-confirm-text]");
       confirm.disabled = typed ? typed.value.trim() !== typed.dataset.confirmText : false;
+      if (onInput && !onInput(dialog)) confirm.disabled = true;
     };
     dialog.querySelectorAll("input").forEach((i) => i.addEventListener("input", validate));
     validate();
@@ -192,7 +233,7 @@ class BackupAssistantPanel extends HTMLElement {
       (dialog) => {
         const targets = [...dialog.querySelectorAll('input[name="target"]:checked')].map((i) => i.value);
         if (targets.length) {
-          this._run("Copy", {
+          this._queue({
             type: "backup_assistant/copy",
             backup_id: backup.backup_id,
             source_agent_id: dialog.querySelector("#source").value,
@@ -203,7 +244,92 @@ class BackupAssistantPanel extends HTMLElement {
     );
   }
 
+  async _queue(request) {
+    this._message = null;
+    try {
+      const { queued, unreachable = [] } = await this._hass.callWS(request);
+      const skipped = unreachable.map((a) => this._locationName(a)).join(", ");
+      if (skipped) this._message = `Skipped because they are unreachable: ${skipped}.`;
+      else if (!queued) this._message = "Nothing to copy: already stored or already queued.";
+    } catch (err) {
+      this._message = `Copy failed: ${err.message || err}`;
+    }
+    this._render();
+  }
+
+  _sync() {
+    const local = this._data.locations.find((l) => l.is_local);
+    if (!local) return;
+    const targets = this._data.locations.filter((l) => !l.is_local);
+    const localBackups = this._data.backups.filter((b) => b.agents[local.agent_id]);
+    const selected = (dialog) =>
+      [...dialog.querySelectorAll('input[name="target"]:checked')].map((i) => i.value);
+    const plan = (ids) => {
+      let count = 0;
+      let bytes = 0;
+      for (const b of localBackups) {
+        const missing = ids.filter((id) => !b.agents[id]).length;
+        count += missing;
+        bytes += missing * b.agents[local.agent_id].size;
+      }
+      return { count, bytes };
+    };
+    this._openDialog(
+      "Sync local backups",
+      `<p>Copies every backup in ${esc(local.name)} to the locations that don't have it. Files are copied as they are, so encryption is kept.</p>
+       ${this._checkboxes("target", targets.map((l) => l.agent_id), true)}
+       <p id="plan"></p>
+       <p class="hint">Retention still applies: a location that keeps fewer copies removes the extra ones at the next automatic backup.</p>`,
+      "Start",
+      (dialog) => this._queue({ type: "backup_assistant/sync", target_agent_ids: selected(dialog) }),
+      false,
+      (dialog) => {
+        const { count, bytes } = plan(selected(dialog));
+        dialog.querySelector("#plan").textContent = count
+          ? `${count} ${count === 1 ? "copy" : "copies"} to make, ${size(bytes)} in total.`
+          : "Nothing to copy: these locations are up to date.";
+        return count > 0;
+      },
+    );
+  }
+
   // ---------- rendering ----------
+
+  _renderTransfers() {
+    const list = this._transfers;
+    if (!list.length) return "";
+    const active = list.filter((t) => ACTIVE.includes(t.state));
+    const failed = list.filter((t) => t.state === "failed").length;
+    const total = list.reduce((sum, t) => sum + t.size, 0);
+    const done = list.reduce((sum, t) => sum + (ACTIVE.includes(t.state) ? t.transferred : t.size), 0);
+    const status = active.length
+      ? `Copying ${list.length - active.length + 1} of ${list.length} · ${percent(done, total)}%`
+      : `Finished: ${list.length - failed} succeeded${failed ? `, ${failed} failed` : ""}.`;
+    const label = (t) => {
+      if (t.state === "pending") return "Waiting";
+      if (t.state === "copying") {
+        // All bytes sent, but the location has not confirmed the upload yet.
+        if (t.transferred >= t.size) return "Finishing…";
+        return `${percent(t.transferred, t.size)}% · ${size(t.transferred)} of ${size(t.size)}`;
+      }
+      if (t.state === "done") return "Copied";
+      if (t.state === "skipped") return "Already there";
+      return `Failed: ${t.error}`;
+    };
+    const rows = list
+      .map((t) => {
+        const value = ACTIVE.includes(t.state) ? percent(t.transferred, t.size) : 100;
+        const tone = t.state === "failed" ? "bad" : t.state === "copying" || t.state === "pending" ? "" : "good";
+        return `<tr><td>${esc(t.name)}<div class="sub">${esc(this._locationName(t.source_agent_id))} → ${esc(this._locationName(t.target_agent_id))}</div></td>
+          <td class="progress">${bar(value, tone)}<div class="sub">${esc(label(t))}</div></td></tr>`;
+      })
+      .join("");
+    return `<section><div class="heading"><h2>Copy status</h2>
+        ${active.length ? "" : '<button id="clear" class="secondary">Dismiss</button>'}</div>
+      <p aria-live="polite">${esc(status)}</p>
+      ${active.length ? bar(percent(done, total)) : ""}
+      <div class="scroll list"><table><tbody>${rows}</tbody></table></div></section>`;
+  }
 
   _renderSummary() {
     const { locations, summary, backups } = this._data;
@@ -252,6 +378,13 @@ class BackupAssistantPanel extends HTMLElement {
             if (info) {
               return `<td class="center"><span class="yes" title="Stored${info.protected ? ", encrypted" : ""}">✓${info.protected ? " 🔒" : ""}</span></td>`;
             }
+            const copy = this._transfers.find(
+              (t) => t.backup_id === b.backup_id && t.target_agent_id === l.agent_id && ACTIVE.includes(t.state),
+            );
+            if (copy) {
+              const text = copy.state === "copying" ? `${percent(copy.transferred, copy.size)}%` : "queued";
+              return `<td class="center"><span class="sub" title="Copying">⟳ ${text}</span></td>`;
+            }
             if (b.failed_agent_ids.includes(l.agent_id)) {
               return '<td class="center"><span class="no" title="Upload failed">✗</span></td>';
             }
@@ -269,7 +402,9 @@ class BackupAssistantPanel extends HTMLElement {
         </tr>`;
       })
       .join("");
-    return `<section><h2>Restore points by location</h2>
+    const canSync = locations.some((l) => l.is_local) && locations.some((l) => !l.is_local);
+    return `<section><div class="heading"><h2>Restore points by location</h2>
+        ${canSync ? `<button id="sync" ${this._busy ? "disabled" : ""}>Sync local backups</button>` : ""}</div>
       <p class="hint">✓ stored · 🔒 encrypted · ✗ upload failed · – not stored. Retention is managed in Settings → System → Backups.</p>
       <div class="scroll"><table><thead><tr><th>Backup</th>${head}<th></th></tr></thead>
       <tbody>${rows || `<tr><td colspan="${locations.length + 2}">No backups yet.</td></tr>`}</tbody></table></div></section>`;
@@ -298,25 +433,19 @@ class BackupAssistantPanel extends HTMLElement {
       <tbody>${rows || '<tr><td colspan="6">No runs recorded yet. Runs are recorded from the moment monitoring is set up.</td></tr>'}</tbody></table></div></section>`;
   }
 
-  _render() {
-    let body;
-    if (this._error) {
-      body = `<div class="error">Could not load backup information: ${esc(this._error)}</div>`;
-    } else if (!this._data) {
-      body = '<div class="loading">Loading…</div>';
-    } else {
-      body = this._renderSummary() + this._renderLocations() + this._renderMatrix() + this._renderRuns();
-    }
+  // The frame is built once, so progress updates don't close an open dialog.
+  _buildFrame() {
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
       <div class="toolbar">
         <span id="menu"></span>
         <div class="title">Backup Assistant</div>
-        <button id="refresh" class="secondary" ${this._busy ? "disabled" : ""}>Refresh</button>
+        <button id="refresh" class="secondary">Refresh</button>
       </div>
       <div class="content">
-        ${this._message ? `<div class="message">${esc(this._message)}</div>` : ""}
-        ${body}
+        <div id="message"></div>
+        <div id="transfers"></div>
+        <div id="body"></div>
       </div>
       <dialog id="dialog"></dialog>`;
 
@@ -325,12 +454,40 @@ class BackupAssistantPanel extends HTMLElement {
     this._menuButton.narrow = this._narrow;
     this.shadowRoot.getElementById("menu").appendChild(this._menuButton);
     this.shadowRoot.getElementById("refresh").addEventListener("click", () => this._load());
-    this.shadowRoot.querySelectorAll("button[data-action]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const backup = this._data.backups[Number(button.dataset.index)];
-        this[`_${button.dataset.action}`](backup);
-      });
+    // One listener for buttons that are re-rendered.
+    this.shadowRoot.querySelector(".content").addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      if (button.id === "sync") this._sync();
+      else if (button.id === "clear") this._hass.callWS({ type: "backup_assistant/clear_transfers" });
+      else if (button.dataset.action) {
+        this[`_${button.dataset.action}`](this._data.backups[Number(button.dataset.index)]);
+      }
     });
+  }
+
+  _render() {
+    if (!this.shadowRoot.getElementById("body")) this._buildFrame();
+    let body;
+    if (this._error) {
+      body = `<div class="error">Could not load backup information: ${esc(this._error)}</div>`;
+    } else if (!this._data) {
+      body = '<div class="loading">Loading…</div>';
+    } else {
+      body = this._renderSummary() + this._renderLocations() + this._renderMatrix() + this._renderRuns();
+    }
+    const set = (id, html) => {
+      const element = this.shadowRoot.getElementById(id);
+      // Leave unchanged parts alone, so their scroll position is kept.
+      if (element._html !== html) {
+        element._html = html;
+        element.innerHTML = html;
+      }
+    };
+    set("message", this._message ? `<div class="message">${esc(this._message)}</div>` : "");
+    set("transfers", this._data ? this._renderTransfers() : "");
+    set("body", body);
+    this.shadowRoot.getElementById("refresh").disabled = this._busy;
   }
 }
 
@@ -387,6 +544,13 @@ const STYLE = `
   dialog input:not([type=checkbox]), dialog select { display: block; width: 100%; box-sizing: border-box; margin-top: 4px;
            padding: 8px; font: inherit; border-radius: 8px; border: 1px solid var(--divider-color);
            background: var(--primary-background-color); color: var(--primary-text-color); }
+  .heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .bar { height: 8px; border-radius: 4px; overflow: hidden; background: var(--divider-color); }
+  .bar div { height: 100%; background: var(--primary-color); }
+  .bar.good div { background: var(--success-color, #43a047); }
+  .bar.bad div { background: var(--error-color); }
+  .progress { width: 45%; }
+  .list { max-height: 320px; overflow-y: auto; margin-top: 8px; }
   .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 `;
 

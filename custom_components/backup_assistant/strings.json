@@ -12,6 +12,33 @@
       },
       "azure_blob": {
         "title": "Azure Blob Storage",
+        "description": "Backup Assistant signs in with an Entra ID app registration that has the **Storage Blob Data Contributor** role on the container. No account keys are used.",
+        "menu_options": {
+          "azure_generate": "Create a certificate for me (recommended)",
+          "azure_manual": "Use my own certificate or client secret"
+        }
+      },
+      "azure_generate": {
+        "title": "Azure Blob Storage",
+        "description": "Where should backups go? The setup command on the next screen creates anything that doesn't exist yet.",
+        "data": {
+          "account_name": "Storage account name",
+          "container_name": "Container name"
+        },
+        "data_description": {
+          "account_name": "Just the name, e.g. `contosobackups`, not the URL."
+        }
+      },
+      "azure_connect": {
+        "title": "Run the Azure setup",
+        "description": "1. Open Azure Cloud Shell (Bash) at shell.azure.com.\n2. Paste and run:\n\n```\n{command}\n```\n\n3. Enter the two IDs it prints below. Azure can take up to 10 minutes to apply them, so if this fails, wait and submit again. Don't close this window: that discards the certificate.",
+        "data": {
+          "tenant_id": "Directory (tenant) ID",
+          "client_id": "Application (client) ID"
+        }
+      },
+      "azure_manual": {
+        "title": "Azure Blob Storage: your own certificate or secret",
         "description": "Use an Entra ID app registration that has the **Storage Blob Data Contributor** role on the container. Provide either a PEM certificate (recommended) or a client secret.",
         "data": {
           "account_name": "Storage account name",
@@ -31,19 +58,32 @@
         }
       },
       "reauth_confirm": {
-        "title": "Update credentials for {name}",
-        "description": "The stored credentials were rejected. Provide a new certificate or client secret.",
-        "data": {
-          "tenant_id": "Directory (tenant) ID",
-          "client_id": "Application (client) ID",
-          "certificate_pem": "Certificate (PEM, including private key)",
-          "certificate_password": "Certificate private key password",
-          "client_secret": "Client secret"
+        "title": "Update credentials",
+        "description": "The stored credentials for **{name}** were rejected.",
+        "menu_options": {
+          "update_generate": "Create a certificate for me (recommended)",
+          "update_manual": "Use my own certificate or client secret"
         }
       },
       "reconfigure": {
+        "title": "Update credentials",
+        "description": "Rotate the certificate or client secret used by **{name}**.",
+        "menu_options": {
+          "update_generate": "Create a certificate for me (recommended)",
+          "update_manual": "Use my own certificate or client secret"
+        }
+      },
+      "update_generate": {
+        "title": "New certificate for {name}",
+        "description": "1. Open Azure Cloud Shell (Bash) at shell.azure.com.\n2. Paste and run:\n\n```\n{command}\n```\n\n3. Enter the two IDs it prints below. Azure can take up to 10 minutes to apply them, so if this fails, wait and submit again. Don't close this window: that discards the certificate.",
+        "data": {
+          "tenant_id": "Directory (tenant) ID",
+          "client_id": "Application (client) ID"
+        }
+      },
+      "update_manual": {
         "title": "Update credentials for {name}",
-        "description": "Rotate the certificate or client secret used by this destination.",
+        "description": "Provide a certificate or client secret.",
         "data": {
           "tenant_id": "Directory (tenant) ID",
           "client_id": "Application (client) ID",
@@ -79,7 +119,7 @@
       "invalid_guid": "Must be a GUID.",
       "certificate_or_secret": "Provide exactly one of: a certificate or a client secret.",
       "invalid_certificate": "The certificate could not be read. It must be PEM and include the private key.",
-      "invalid_auth": "Entra ID rejected the credentials. Check the tenant ID, client ID and certificate/secret.",
+      "invalid_auth": "Entra ID rejected the credentials. Check the tenant ID, client ID and certificate/secret. A newly added certificate can take a few minutes to work.",
       "forbidden": "Signed in, but access was denied. Check the role assignment (it can take up to 10 minutes to apply).",
       "not_found": "The storage location was not found.",
       "invalid_account_name": "3–24 lowercase letters and digits.",
@@ -92,7 +132,8 @@
       "reauth_successful": "Credentials updated.",
       "reconfigure_successful": "Credentials updated.",
       "continue_in_onedrive": "Continuing with the built-in OneDrive for Business setup.",
-      "open_onedrive_setup": "Open the [OneDrive for Business setup]({url}) to add OneDrive as a backup location. Backup Assistant monitors it automatically."
+      "open_onedrive_setup": "Open the [OneDrive for Business setup]({url}) to add OneDrive as a backup location. Backup Assistant monitors it automatically.",
+      "monitor_has_no_credentials": "This entry has no credentials. To change monitoring settings, use Configure. To add a storage location, use the add button on the Backup Assistant page."
     }
   },
   "exceptions": {
@@ -243,6 +284,10 @@
     "location_unreachable": {
       "title": "Backup location {name} is unreachable",
       "description": "Home Assistant could not list the backups stored in {name}."
+    },
+    "certificate_expiring": {
+      "title": "Certificate for {name} expires {date}",
+      "description": "Backups to {name} stop working when the certificate expires on {date}. Go to Settings → Devices & services → Backup Assistant, open the menu for {name} and select Reconfigure."
     }
   }
 }

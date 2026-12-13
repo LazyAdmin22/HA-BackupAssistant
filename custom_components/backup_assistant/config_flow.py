@@ -33,6 +33,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
     TimeSelector,
 )
+from homeassistant.loader import async_get_integration
 
 from .api.base import (
     DestinationAuthError,
@@ -40,6 +41,7 @@ from .api.base import (
     DestinationNotFoundError,
     DestinationPermissionError,
 )
+from .api.certificate import GeneratedCertificate, generate_certificate
 from .api.entra import InvalidCertificateError
 from .const import (
     CONF_ACCOUNT_NAME,
@@ -71,6 +73,11 @@ from .factory import async_create_destination
 
 ONEDRIVE_DOMAIN = "onedrive_for_business"
 ONEDRIVE_SETUP_URL = f"/config/integrations/dashboard/add?domain={ONEDRIVE_DOMAIN}"
+
+SETUP_SCRIPT_URL = (
+    "https://raw.githubusercontent.com/LazyAdmin22/HA-BackupAssistant/"
+    "v{version}/scripts/setup-azure.sh"
+)
 
 ACCOUNT_RE = re.compile(r"^[a-z0-9]{3,24}$")
 CONTAINER_RE = re.compile(r"^(?!-)(?!.*--)[a-z0-9-]{3,63}(?<!-)$")
@@ -104,13 +111,52 @@ def _credential_schema(defaults: Mapping[str, Any]) -> dict[vol.Marker, Any]:
     }
 
 
+def _app_schema(defaults: Mapping[str, Any]) -> dict[vol.Marker, Any]:
+    """Return the fields that identify the app registration."""
+    return {
+        vol.Required(key, default=defaults.get(key, vol.UNDEFINED)): str
+        for key in (CONF_TENANT_ID, CONF_CLIENT_ID)
+    }
+
+
+def _location_schema(defaults: Mapping[str, Any]) -> dict[vol.Marker, Any]:
+    """Return the storage account and container fields."""
+    return {
+        vol.Required(
+            CONF_ACCOUNT_NAME,
+            default=defaults.get(CONF_ACCOUNT_NAME, vol.UNDEFINED),
+        ): str,
+        vol.Required(
+            CONF_CONTAINER_NAME,
+            default=defaults.get(CONF_CONTAINER_NAME, DEFAULT_CONTAINER_NAME),
+        ): str,
+    }
+
+
+def _check_location(user_input: Mapping[str, Any]) -> tuple[str, str, dict[str, str]]:
+    """Normalise the account and container names; returns form errors."""
+    account = user_input[CONF_ACCOUNT_NAME].strip().lower()
+    container = user_input[CONF_CONTAINER_NAME].strip().lower()
+    errors: dict[str, str] = {}
+    if not ACCOUNT_RE.match(account):
+        errors[CONF_ACCOUNT_NAME] = "invalid_account_name"
+    if not CONTAINER_RE.match(container):
+        errors[CONF_CONTAINER_NAME] = "invalid_container_name"
+    return account, container, errors
+
+
+def _check_app_ids(user_input: Mapping[str, Any]) -> dict[str, str]:
+    """Check the tenant and client ID; returns form errors."""
+    return {
+        key: "invalid_guid"
+        for key in (CONF_TENANT_ID, CONF_CLIENT_ID)
+        if not GUID_RE.match(user_input[key].strip())
+    }
+
+
 def _check_credentials(user_input: dict[str, Any]) -> dict[str, str]:
     """Validate credential input shape; returns form errors."""
-    errors: dict[str, str] = {}
-    if not GUID_RE.match(user_input[CONF_TENANT_ID].strip()):
-        errors[CONF_TENANT_ID] = "invalid_guid"
-    if not GUID_RE.match(user_input[CONF_CLIENT_ID].strip()):
-        errors[CONF_CLIENT_ID] = "invalid_guid"
+    errors = _check_app_ids(user_input)
     has_cert = bool(user_input.get(CONF_CERTIFICATE, "").strip())
     has_secret = bool(user_input.get(CONF_CLIENT_SECRET, "").strip())
     if has_cert == has_secret:
@@ -164,6 +210,11 @@ class BackupAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
     MINOR_VERSION = 1
+
+    # Kept for the life of the flow: the user uploads the public certificate,
+    # then may retry while Azure applies it.
+    _certificate: GeneratedCertificate | None = None
+    _location: dict[str, str]
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -233,21 +284,69 @@ class BackupAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_azure_blob(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Configure an Azure Blob Storage destination."""
+        """Choose how to sign in to Azure Blob Storage."""
+        return self.async_show_menu(
+            step_id="azure_blob", menu_options=["azure_generate", "azure_manual"]
+        )
+
+    async def async_step_azure_generate(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask where to store backups before creating a certificate."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            account = user_input[CONF_ACCOUNT_NAME].strip().lower()
-            container = user_input[CONF_CONTAINER_NAME].strip().lower()
-            errors = _check_credentials(user_input)
-            if not ACCOUNT_RE.match(account):
-                errors[CONF_ACCOUNT_NAME] = "invalid_account_name"
-            if not CONTAINER_RE.match(container):
-                errors[CONF_CONTAINER_NAME] = "invalid_container_name"
+            account, container, errors = _check_location(user_input)
             if not errors:
-                await self.async_set_unique_id(
-                    f"{DEST_AZURE_BLOB}:{account}/{container}"
-                )
-                self._abort_if_unique_id_configured()
+                await self._async_claim_location(account, container)
+                self._location = {
+                    CONF_ACCOUNT_NAME: account,
+                    CONF_CONTAINER_NAME: container,
+                }
+                return await self.async_step_azure_connect()
+        return self.async_show_form(
+            step_id="azure_generate",
+            data_schema=vol.Schema(_location_schema(user_input or {})),
+            errors=errors,
+        )
+
+    async def async_step_azure_connect(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the setup command and connect with the new certificate."""
+        certificate = await self._async_certificate()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _check_app_ids(user_input)
+            if not errors:
+                data = {
+                    CONF_DESTINATION_TYPE: DEST_AZURE_BLOB,
+                    **self._location,
+                    **_normalise_credentials(
+                        {**user_input, CONF_CERTIFICATE: certificate.pem}
+                    ),
+                }
+                errors = await _async_validate_destination(self.hass, data)
+                if not errors:
+                    return self._create_azure_entry(data)
+        return self.async_show_form(
+            step_id="azure_connect",
+            data_schema=vol.Schema(_app_schema(user_input or {})),
+            errors=errors,
+            description_placeholders={
+                "command": await self._async_setup_command(self._location)
+            },
+        )
+
+    async def async_step_azure_manual(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure a destination with an existing certificate or secret."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            account, container, location_errors = _check_location(user_input)
+            errors = {**_check_credentials(user_input), **location_errors}
+            if not errors:
+                await self._async_claim_location(account, container)
                 data = {
                     CONF_DESTINATION_TYPE: DEST_AZURE_BLOB,
                     CONF_ACCOUNT_NAME: account,
@@ -256,27 +355,51 @@ class BackupAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
                 errors = await _async_validate_destination(self.hass, data)
                 if not errors:
-                    return self.async_create_entry(
-                        title=f"Azure Blob {account}/{container}", data=data
-                    )
+                    return self._create_azure_entry(data)
 
         defaults = user_input or {}
-        schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_ACCOUNT_NAME,
-                    default=defaults.get(CONF_ACCOUNT_NAME, vol.UNDEFINED),
-                ): str,
-                vol.Required(
-                    CONF_CONTAINER_NAME,
-                    default=defaults.get(CONF_CONTAINER_NAME, DEFAULT_CONTAINER_NAME),
-                ): str,
-                **_credential_schema(defaults),
-            }
-        )
         return self.async_show_form(
-            step_id="azure_blob", data_schema=schema, errors=errors
+            step_id="azure_manual",
+            data_schema=vol.Schema(
+                {**_location_schema(defaults), **_credential_schema(defaults)}
+            ),
+            errors=errors,
         )
+
+    async def _async_claim_location(self, account: str, container: str) -> None:
+        """Abort if this container is already configured."""
+        await self.async_set_unique_id(f"{DEST_AZURE_BLOB}:{account}/{container}")
+        self._abort_if_unique_id_configured()
+
+    def _create_azure_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
+        return self.async_create_entry(
+            title=f"Azure Blob {data[CONF_ACCOUNT_NAME]}/{data[CONF_CONTAINER_NAME]}",
+            data=data,
+        )
+
+    async def _async_certificate(self) -> GeneratedCertificate:
+        if self._certificate is None:
+            self._certificate = await self.hass.async_add_executor_job(
+                generate_certificate
+            )
+        return self._certificate
+
+    async def _async_setup_command(
+        self, location: Mapping[str, Any], client_id: str | None = None
+    ) -> str:
+        """Return the Cloud Shell command that registers the certificate."""
+        integration = await async_get_integration(self.hass, DOMAIN)
+        url = SETUP_SCRIPT_URL.format(version=integration.version)
+        certificate = await self._async_certificate()
+        lines = [
+            f"bash <(curl -fsSL {url})",
+            f"--account {location[CONF_ACCOUNT_NAME]}",
+            f"--container {location[CONF_CONTAINER_NAME]}",
+        ]
+        if client_id:
+            lines.append(f"--app-id {client_id}")
+        lines.append(f"--cert {certificate.public_base64}")
+        return " \\\n  ".join(lines)
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
@@ -287,43 +410,89 @@ class BackupAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for new credentials."""
-        return await self._async_update_credentials("reauth_confirm", user_input)
+        """Choose how to replace rejected credentials."""
+        return self._show_update_menu("reauth_confirm")
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Change credentials (e.g. rotate a certificate)."""
-        return await self._async_update_credentials("reconfigure", user_input)
+        # Home Assistant offers Reconfigure on every entry, including the monitor.
+        if self._get_reconfigure_entry().data.get(CONF_KIND) == KIND_MONITOR:
+            return self.async_abort(reason="monitor_has_no_credentials")
+        return self._show_update_menu("reconfigure")
 
-    async def _async_update_credentials(
-        self, step_id: str, user_input: dict[str, Any] | None
-    ) -> ConfigFlowResult:
-        entry = (
-            self._get_reconfigure_entry()
-            if self.source == SOURCE_RECONFIGURE
-            else self._get_reauth_entry()
+    def _show_update_menu(self, step_id: str) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id=step_id,
+            menu_options=["update_generate", "update_manual"],
+            description_placeholders={"name": self._get_updated_entry().title},
         )
+
+    def _get_updated_entry(self) -> ConfigEntry:
+        if self.source == SOURCE_RECONFIGURE:
+            return self._get_reconfigure_entry()
+        return self._get_reauth_entry()
+
+    async def async_step_update_generate(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Replace the credentials with a new certificate."""
+        entry = self._get_updated_entry()
+        certificate = await self._async_certificate()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _check_app_ids(user_input)
+            if not errors:
+                result, errors = await self._async_apply_credentials(
+                    entry, {**user_input, CONF_CERTIFICATE: certificate.pem}
+                )
+                if result:
+                    return result
+        return self.async_show_form(
+            step_id="update_generate",
+            data_schema=vol.Schema(_app_schema(user_input or entry.data)),
+            errors=errors,
+            description_placeholders={
+                "name": entry.title,
+                "command": await self._async_setup_command(
+                    entry.data, entry.data[CONF_CLIENT_ID]
+                ),
+            },
+        )
+
+    async def async_step_update_manual(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Replace the credentials with an existing certificate or secret."""
+        entry = self._get_updated_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _check_credentials(user_input)
             if not errors:
-                data = {
-                    key: value
-                    for key, value in entry.data.items()
-                    if key not in CREDENTIAL_KEYS
-                }
-                data.update(_normalise_credentials(user_input))
-                errors = await _async_validate_destination(self.hass, data)
-                if not errors:
-                    return self.async_update_reload_and_abort(entry, data=data)
-
+                result, errors = await self._async_apply_credentials(entry, user_input)
+                if result:
+                    return result
         return self.async_show_form(
-            step_id=step_id,
+            step_id="update_manual",
             data_schema=vol.Schema(_credential_schema(user_input or entry.data)),
             errors=errors,
             description_placeholders={"name": entry.title},
         )
+
+    async def _async_apply_credentials(
+        self, entry: ConfigEntry, user_input: dict[str, Any]
+    ) -> tuple[ConfigFlowResult | None, dict[str, str]]:
+        """Test new credentials and save them if they work."""
+        data = {
+            key: value
+            for key, value in entry.data.items()
+            if key not in CREDENTIAL_KEYS
+        }
+        data.update(_normalise_credentials(user_input))
+        if errors := await _async_validate_destination(self.hass, data):
+            return None, errors
+        return self.async_update_reload_and_abort(entry, data=data), {}
 
 
 def monitor_schema(defaults: Mapping[str, Any]) -> vol.Schema:

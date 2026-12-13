@@ -16,7 +16,7 @@ Monitoring, alerts, reports and a cross-location dashboard for Home Assistant's 
 - **Alerts** for failed backups, failed uploads to individual locations, and locations that go stale or unreachable. Success alerts are optional. Problems also appear under Settings → Repairs.
 - **Scheduled HTML reports**, daily or weekly, sent through the built-in SMTP integration or any notify entity.
 - **Configuration-only email backup**: an encrypted backup without the database, add-ons or media, sent as an email attachment.
-- **Sidebar panel** showing every restore point against every location, with restore, copy-between-locations and per-location delete.
+- **Sidebar panel** showing every restore point against every location, with restore, copy-between-locations (with progress), one-step sync of local backups and per-location delete.
 - An **automation event** (`backup_assistant_backup_finished`) and a sample **Lovelace dashboard**.
 
 ## Requirements
@@ -86,49 +86,47 @@ Starting with Home Assistant 2026.11, HACS is built in as the **Marketplace**. Y
 **Without the Marketplace** (for example Home Assistant 2026.10): copy `custom_components/backup_assistant` from the [latest release](https://github.com/LazyAdmin22/HA-BackupAssistant/releases/latest) into `/config/custom_components/`, then restart Home Assistant.
 
 ## Azure Blob Storage setup
+Backup Assistant signs in with an Entra ID app registration and a certificate, which is Microsoft's recommended option for an app running outside Azure without a managed identity. No account keys or secrets are needed. You need permission to create app registrations and role assignments (for example *Application Developer* plus *Owner* on the subscription).
 
-### 1. Create the storage account and container
+1. In Home Assistant, add **Backup Assistant → Azure Blob Storage location → Create a certificate for me**, then enter a storage account and container name. They're created if they don't exist.
+2. Home Assistant creates the key pair and shows a command containing the public certificate. Run it in [Azure Cloud Shell](https://shell.azure.com) (Bash). Keep the Home Assistant window open.
+3. Enter the tenant ID and client ID that the command prints. Azure can take up to 10 minutes to apply them, so if it fails, wait and submit again.
+
+The private key never leaves Home Assistant.
+
+The [setup script](scripts/setup-azure.sh) is safe to run again. It creates only what's missing:
+- a storage account with shared-key access and public blob access off, and TLS 1.2 or newer
+- 14-day blob and container soft delete (if not already on), so deleted backups can be recovered
+- the container
+- an app registration with your certificate
+- the *Storage Blob Data Contributor* role on just that container
+
+It doesn't change the access settings of a storage account that already exists. It uses the current subscription (`az account set -s <name>` changes it).
+
+**Don't** add lifecycle-delete rules. Home Assistant's retention decides what gets deleted.
+
+### Renewing the certificate
+Generated certificates are valid for one year. A repair issue appears 30 days before expiry. Select **Reconfigure** on the entry, choose **Create a certificate for me**, and run the command shown. The old certificate keeps working until you finish.
+
+### Using your own certificate or a client secret
+Choose **Use my own certificate or client secret** and enter the storage account, container, tenant ID, client ID, and either a PEM (certificate and private key) or a secret. A certificate is recommended. To create the Azure resources by hand:
+
 ```bash
 az storage account create -g <rg> -n <account> --sku Standard_LRS \
   --min-tls-version TLS1_2 --allow-blob-public-access false --allow-shared-key-access false
-az storage container create --account-name <account> -n home-assistant-backups --auth-mode login
-```
-`--allow-shared-key-access false` turns off account keys completely, so only Entra ID identities can reach the data.
-
-Recommended:
-- Turn on blob soft delete for 7 days or more.
-- **Don't** add lifecycle-delete rules. Home Assistant's retention decides what gets deleted.
-
-### 2. Create the app registration (service principal) with a certificate
-```bash
-# Self-signed cert, valid 2 years; the PEM holds both the cert and the private key
-openssl req -x509 -newkey rsa:3072 -nodes -days 730 -subj "/CN=ha-backup-assistant" \
-  -keyout key.pem -out cert.pem
-cat cert.pem key.pem > ha-backup-assistant.pem
+az storage container-rm create -g <rg> --storage-account <account> -n home-assistant-backups
 
 az ad app create --display-name "HA Backup Assistant"          # note appId
 az ad sp create --id <appId>
 az ad app credential reset --id <appId> --cert @cert.pem --append
-```
 
-### 3. Grant data access to just the container
-```bash
 az role assignment create --assignee <appId> --role "Storage Blob Data Contributor" \
   --scope "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Storage/storageAccounts/<account>/blobServices/default/containers/home-assistant-backups"
 ```
-The role assignment can take up to 10 minutes to start working.
 
-### 4. Add it in Home Assistant
-Enter these values:
-- storage account name
-- container
-- tenant ID
-- client (app) ID
-- the contents of `ha-backup-assistant.pem`
-
-A client secret also works instead of a certificate. A certificate is recommended.
-
-The setup writes, reads and deletes a small test file to confirm access. When a credential expires, Home Assistant asks you to re-authenticate. To rotate a certificate ahead of time, use **Reconfigure** on the entry.
+### Optional hardening
+- If your public IP address is static, limit the storage account firewall to it (Networking → *Enabled from selected networks*). Run the setup first, and remember that a changed address stops backups.
+- Standard_LRS keeps all copies in one datacentre. Use ZRS or GRS if you want backups to survive losing it.
 
 ## Dashboard
 - **Sidebar panel: Backup Assistant** (admins only; it appears once monitoring is set up). It shows:
@@ -138,6 +136,8 @@ The setup writes, reads and deletes a small test file to confirm access. When a 
   - recent backup runs
 
   Per backup you can **Restore** (choose the source location; it uses the stored encryption key unless you enter one), **Copy** it to locations that don't have it yet (the file is copied unchanged, so encryption is kept), or **Delete** it from selected locations.
+
+  **Sync local backups** copies every backup in local storage to the locations you pick that don't have it yet. The **Copy status** section shows each copy's progress and result. Copies run one at a time in the background, so you can close the panel, but a Home Assistant restart stops them. Retention still applies: a location that keeps fewer copies removes the extra ones at the next automatic backup.
 - **Lovelace:** [`docs/lovelace-dashboard.yaml`](docs/lovelace-dashboard.yaml) uses only built-in cards. Its location table updates itself as you add locations.
 
 ## Security notes
@@ -148,8 +148,8 @@ The setup writes, reads and deletes a small test file to confirm access. When a 
 ## Troubleshooting
 | Symptom | Fix |
 |---|---|
-| "Access was denied" while adding Azure | The role assignment is missing, has the wrong scope, or hasn't taken effect yet (wait up to 10 minutes). |
-| Azure location goes to *re-authenticate* | The certificate or secret expired or was removed from the app registration. Use **Reconfigure** to supply a new one. |
+| "Access was denied" while adding Azure | The role assignment is missing, has the wrong scope, or hasn't taken effect yet (wait up to 10 minutes). Also check the storage account firewall. |
+| Azure location goes to *re-authenticate* | The certificate or secret expired or was removed from the app registration. Use **Reconfigure** to create or supply a new one. |
 | Email backup: "needs a notify entity from the SMTP integration" | Choose the SMTP integration's notify entity in Backup Assistant's monitoring options. |
 | Email backup: "over the email limit" | Raise *Maximum attachment size* (check your mail server's limit) or reduce what's in `/config`. |
 | All locations show *Stale* right after setup | No successful backup within the stale period yet. Run a backup, or set *Stale after* to 0. |

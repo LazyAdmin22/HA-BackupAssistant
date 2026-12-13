@@ -11,7 +11,7 @@ Two kinds of config entries:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -30,8 +30,12 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.event import (
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from .api.base import (
     BackupDestination,
@@ -40,9 +44,11 @@ from .api.base import (
     DestinationNotFoundError,
     DestinationPermissionError,
 )
+from .api.certificate import certificate_expiry
 from .api.entra import InvalidCertificateError
 from .const import (
     CONF_ALERT_ON_FAILURE,
+    CONF_CERTIFICATE,
     CONF_EMAIL_BACKUP_FREQUENCY,
     CONF_KIND,
     CONF_NOTIFY_ENTITY,
@@ -76,6 +82,7 @@ PANEL_URL_PATH = "backup-assistant"
 PANEL_STATIC_URL = f"/{DOMAIN}_static"
 PANEL_MODULE = "backup-assistant-panel.js"
 DATA_STATIC_REGISTERED = f"{DOMAIN}_static_registered"
+CERTIFICATE_WARNING = timedelta(days=30)
 
 
 @dataclass
@@ -160,12 +167,45 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clear issues that belong to a removed entry."""
+    ir.async_delete_issue(hass, DOMAIN, _certificate_issue_id(entry))
+
+
 # --- destinations -------------------------------------------------------------
+
+
+def _certificate_issue_id(entry: ConfigEntry) -> str:
+    return f"certificate_expiring_{entry.entry_id}"
+
+
+@callback
+def _async_check_certificate(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Raise a repair issue when the certificate is about to expire."""
+    pem = entry.data.get(CONF_CERTIFICATE)
+    expires = certificate_expiry(pem) if pem else None
+    if expires is None or expires - dt_util.utcnow() > CERTIFICATE_WARNING:
+        ir.async_delete_issue(hass, DOMAIN, _certificate_issue_id(entry))
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        _certificate_issue_id(entry),
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="certificate_expiring",
+        translation_placeholders={
+            "name": entry.title,
+            "date": expires.date().isoformat(),
+        },
+    )
 
 
 async def _async_setup_destination(
     hass: HomeAssistant, entry: BackupAssistantConfigEntry
 ) -> bool:
+    # Before connecting, so the warning also shows once the certificate expired.
+    _async_check_certificate(hass, entry)
     try:
         destination = await async_create_destination(hass, entry.data)
     except InvalidCertificateError as err:
@@ -203,6 +243,16 @@ async def _async_setup_destination(
             listener()
 
     entry.async_on_unload(entry.async_on_state_change(_async_notify_backup_listeners))
+
+    @callback
+    def _async_daily_certificate_check(now: datetime) -> None:
+        _async_check_certificate(hass, entry)
+
+    entry.async_on_unload(
+        async_track_time_interval(
+            hass, _async_daily_certificate_check, timedelta(days=1)
+        )
+    )
     return True
 
 
@@ -242,13 +292,16 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             ]
         )
         hass.data[DATA_STATIC_REGISTERED] = True
+    # A new URL whenever the file changes, so browsers don't run an old copy.
+    module = Path(__file__).parent / "www" / PANEL_MODULE
+    modified = (await hass.async_add_executor_job(module.stat)).st_mtime_ns
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_URL_PATH,
         webcomponent_name="backup-assistant-panel",
         sidebar_title="Backup Assistant",
         sidebar_icon="mdi:backup-restore",
-        module_url=f"{PANEL_STATIC_URL}/{PANEL_MODULE}",
+        module_url=f"{PANEL_STATIC_URL}/{PANEL_MODULE}?v={modified}",
         require_admin=True,
         config={},
     )

@@ -2,12 +2,11 @@
 
 Restore and delete go through the native backup manager, so they behave the
 same way as the built-in backup UI. The panel adds cross-location views,
-deleting from selected locations, and copying a backup between locations.
+deleting from selected locations, and copying backups between locations.
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from dataclasses import asdict
 from typing import Any
 
@@ -16,9 +15,13 @@ from homeassistant.components import websocket_api
 from homeassistant.components.backup import BackupAgentError, BackupNotFound
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.util.hass_dict import HassKey
 
-from .const import CONF_KIND, DOMAIN, KIND_MONITOR, LOGGER
+from .const import CONF_KIND, DOMAIN, KIND_MONITOR
 from .monitor import BackupMonitorCoordinator, get_manager
+from .transfer import LOCAL_AGENT_IDS, Transfer, TransferQueue, missing_transfers
+
+DATA_TRANSFERS: HassKey[TransferQueue] = HassKey(f"{DOMAIN}.transfers")
 
 
 @callback
@@ -27,6 +30,9 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_overview)
     websocket_api.async_register_command(hass, ws_delete)
     websocket_api.async_register_command(hass, ws_copy)
+    websocket_api.async_register_command(hass, ws_sync)
+    websocket_api.async_register_command(hass, ws_subscribe_transfers)
+    websocket_api.async_register_command(hass, ws_clear_transfers)
     websocket_api.async_register_command(hass, ws_restore)
 
 
@@ -38,6 +44,18 @@ def _coordinator(hass: HomeAssistant) -> BackupMonitorCoordinator | None:
         ):
             return entry.runtime_data.coordinator
     return None
+
+
+def _transfers(hass: HomeAssistant) -> TransferQueue:
+    if DATA_TRANSFERS not in hass.data:
+
+        @callback
+        def _refresh_sensors() -> None:
+            if coordinator := _coordinator(hass):
+                hass.async_create_task(coordinator.async_request_refresh())
+
+        hass.data[DATA_TRANSFERS] = TransferQueue(hass, _refresh_sensors)
+    return hass.data[DATA_TRANSFERS]
 
 
 @websocket_api.require_admin
@@ -58,6 +76,7 @@ async def ws_overview(
             "locations": [
                 {
                     **asdict(agent),
+                    "is_local": agent.agent_id in LOCAL_AGENT_IDS,
                     "newest_backup": _iso(agent.newest_backup),
                     "oldest_backup": _iso(agent.oldest_backup),
                     "last_success": _iso(agent.last_success),
@@ -134,7 +153,7 @@ async def ws_delete(
 async def ws_copy(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
-    """Copy a backup (byte for byte, so encryption is kept) to other locations."""
+    """Queue a copy of one backup to other locations."""
     manager = get_manager(hass)
     agents = manager.backup_agents
     source_id = msg["source_agent_id"]
@@ -144,35 +163,98 @@ async def ws_copy(
             msg["id"], "unknown_agent", f"Unknown location(s): {', '.join(unknown)}"
         )
         return
-    source = agents[source_id]
     try:
-        backup = await source.async_get_backup(msg["backup_id"])
+        backup = await agents[source_id].async_get_backup(msg["backup_id"])
     except BackupNotFound:
         connection.send_error(msg["id"], "backup_not_found", "Backup not found")
         return
     except BackupAgentError as err:
         connection.send_error(msg["id"], "source_error", str(err))
         return
+    queued = _transfers(hass).async_add(
+        [
+            Transfer(backup.backup_id, backup.name, source_id, target_id, backup.size)
+            for target_id in msg["target_agent_ids"]
+            if target_id != source_id
+        ]
+    )
+    connection.send_result(msg["id"], {"queued": queued})
 
-    async def open_stream() -> AsyncIterator[bytes]:
-        return await source.async_download_backup(msg["backup_id"])
 
-    errors: dict[str, str] = {}
-    for target_id in msg["target_agent_ids"]:
-        if target_id == source_id:
-            continue
-        try:
-            await agents[target_id].async_upload_backup(
-                open_stream=open_stream,
-                backup=backup,
-                on_progress=lambda **kwargs: None,
-            )
-        except Exception as err:  # noqa: BLE001 - report per target
-            LOGGER.warning("Copying %s to %s failed: %s", backup.name, target_id, err)
-            errors[target_id] = str(err)
-    if coordinator := _coordinator(hass):
-        await coordinator.async_request_refresh()
-    connection.send_result(msg["id"], {"agent_errors": errors})
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/sync",
+        vol.Required("target_agent_ids"): [str],
+    }
+)
+@websocket_api.async_response
+async def ws_sync(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Queue every local backup that the chosen locations don't have."""
+    manager = get_manager(hass)
+    agents = manager.backup_agents
+    source_id = next((a for a in LOCAL_AGENT_IDS if a in agents), None)
+    if source_id is None:
+        connection.send_error(msg["id"], "no_local_agent", "No local storage found")
+        return
+    targets = [a for a in msg["target_agent_ids"] if a != source_id]
+    if unknown := [a for a in targets if a not in agents]:
+        connection.send_error(
+            msg["id"], "unknown_agent", f"Unknown location(s): {', '.join(unknown)}"
+        )
+        return
+    try:
+        local = await agents[source_id].async_list_backups()
+    except BackupAgentError as err:
+        connection.send_error(msg["id"], "source_error", str(err))
+        return
+    backups, agent_errors = await manager.async_get_backups()
+    # Without a listing we can't tell what an unreachable location is missing.
+    unreachable = [a for a in targets if a in agent_errors]
+    queued = _transfers(hass).async_add(
+        missing_transfers(
+            local,
+            source_id,
+            {backup_id: set(b.agents) for backup_id, b in backups.items()},
+            [a for a in targets if a not in agent_errors],
+        )
+    )
+    connection.send_result(msg["id"], {"queued": queued, "unreachable": unreachable})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/subscribe_transfers"}
+)
+@callback
+def ws_subscribe_transfers(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Push the copy queue now and on every change."""
+    queue = _transfers(hass)
+
+    @callback
+    def _push() -> None:
+        connection.send_message(
+            websocket_api.event_message(msg["id"], queue.snapshot())
+        )
+
+    connection.subscriptions[msg["id"]] = queue.async_subscribe(_push)
+    connection.send_result(msg["id"])
+    _push()
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/clear_transfers"})
+@callback
+def ws_clear_transfers(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Dismiss finished copies."""
+    _transfers(hass).async_clear_finished()
+    connection.send_result(msg["id"])
 
 
 @websocket_api.require_admin
