@@ -142,7 +142,8 @@ async def test_azure_generate_certificate(
     )
     assert result["step_id"] == "azure_connect"
     command = result["description_placeholders"]["command"]
-    assert "/v0.3.0/scripts/setup-azure.sh" in command
+    version = json.loads(STRINGS.with_name("manifest.json").read_text())["version"]
+    assert f"/v{version}/scripts/setup-azure.sh" in command
     assert "--account contoso" in command
     assert "--app-id" not in command
     assert "PRIVATE" not in command
