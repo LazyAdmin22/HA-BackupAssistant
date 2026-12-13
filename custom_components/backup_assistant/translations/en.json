@@ -115,6 +115,9 @@
         }
       }
     },
+    "create_entry": {
+      "azure": "To upload automatic backups here, go to Settings → System → Backups → Configure backup settings → Locations and turn on **Backup Assistant**. It's listed under that name while it's your only Backup Assistant location."
+    },
     "error": {
       "invalid_guid": "Must be a GUID.",
       "certificate_or_secret": "Provide exactly one of: a certificate or a client secret.",

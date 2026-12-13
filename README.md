@@ -93,7 +93,7 @@ Backup Assistant signs in with an Entra ID app registration and a certificate, w
 3. Home Assistant creates the key pair and shows a command containing the public certificate. Keep this window open.
 4. Open [Azure Cloud Shell](https://shell.azure.com) and make sure it's **Bash**. If the prompt starts with `PS`, choose **Switch to Bash**. Paste the whole command and run it.
 5. Enter the tenant ID and client ID that the command prints into the Home Assistant window. Azure can take up to 10 minutes to apply them, so if it fails, wait and submit again.
-6. Choose the new location for automatic backups under **Settings → System → Backups**. To copy the backups you already have, use [Sync local backups](#copy-and-sync-backups).
+6. Turn on the new location for automatic backups: **Settings → System → Backups → Configure backup settings → Locations**. It's off until you do. It's listed as **Backup Assistant**, or as **Backup Assistant: Azure Blob <account>/<container>** if you add more than one. To copy the backups you already have, use [Sync local backups](#copy-and-sync-backups).
 
 To run a downloaded copy of the script instead, upload it to Cloud Shell and replace `bash <(curl ...)` in the command with `bash setup-azure.sh`.
 
@@ -168,6 +168,7 @@ Good to know:
 ## Troubleshooting
 | Symptom | Fix |
 |---|---|
+| Automatic backups aren't uploaded to Azure | Under **Settings → System → Backups → Configure backup settings → Locations**, turn on **Backup Assistant** (the Azure location). For backups already missed, use [Copy or Sync local backups](#copy-and-sync-backups). |
 | "Access was denied" while adding Azure | The role assignment is missing, has the wrong scope, or hasn't taken effect yet (wait up to 10 minutes). Also check the storage account firewall. |
 | Cloud Shell: "ResourceUnavailable: Program 'setup-azure.sh' failed to run" | You're in PowerShell. Switch to **Bash** and run it with `bash setup-azure.sh ...`. |
 | Setup script: "--cert must be the long text..." | Copy the whole value after `--cert` from the command Home Assistant shows. It starts with `MII`. |

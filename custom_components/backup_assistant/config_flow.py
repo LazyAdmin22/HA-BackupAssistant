@@ -375,6 +375,7 @@ class BackupAssistantConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(
             title=f"Azure Blob {data[CONF_ACCOUNT_NAME]}/{data[CONF_CONTAINER_NAME]}",
             data=data,
+            description="azure",
         )
 
     async def _async_certificate(self) -> GeneratedCertificate:

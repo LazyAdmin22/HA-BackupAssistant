@@ -68,6 +68,7 @@ async def test_azure_success(hass: HomeAssistant, destination: FakeDestination) 
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Azure Blob contoso/home-assistant-backups"
+    assert result["description"] == "azure"
     assert result["data"] == AZURE_DATA
     assert result["result"].unique_id == "azure_blob:contoso/home-assistant-backups"
 
